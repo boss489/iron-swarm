@@ -1,0 +1,5 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const root=new URL('../public/assets/',import.meta.url);
+test('all 1,086 atlas frames lie within their PNG bounds and the map uses valid tiles',()=>{let count=0;for(const name of ['player/soldier','weapons/arsenal','enemies/swarm','bosses/dread','vehicles/armor','effects/fx','environment/props']){const data=JSON.parse(fs.readFileSync(new URL(name+'.json',root),'utf8'));const png=fs.readFileSync(new URL(name+'.png',root));const width=png.readUInt32BE(16),height=png.readUInt32BE(20);assert(width<=4096&&height<=4096);assert.equal(data.meta.size.w,width);assert.equal(data.meta.size.h,height);for(const [id,value] of Object.entries(data.frames)){const f=(value as {frame:{x:number;y:number;w:number;h:number}}).frame;assert(f.w>0&&f.h>0&&f.x>=0&&f.y>=0&&f.x+f.w<=width&&f.y+f.h<=height,name+'/'+id);count++}}assert.equal(count,1086);const map=JSON.parse(fs.readFileSync(new URL('tiles/map.json',root),'utf8'));assert.equal(map.data.length,map.height);for(const row of map.data){assert.equal(row.length,map.width);assert(row.every((n:number)=>Number.isInteger(n)&&n>=0&&n<32))}});

@@ -1,0 +1,34 @@
+import fs from 'node:fs/promises';
+import assert from 'node:assert/strict';
+const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
+const browser=await chromium.launch({headless:true,args:['--disable-background-timer-throttling','--disable-renderer-backgrounding','--use-angle=metal']});
+const context=await browser.newContext({viewport:{width:1440,height:1000},deviceScaleFactor:1});
+const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+const base=process.env.GAME_URL||'http://localhost:4177';
+await page.goto(base+'/?qa=1');await page.waitForFunction(()=>window.iron?.game?.uiReady);
+await fs.mkdir('artifacts/screenshots',{recursive:true});
+await page.screenshot({path:'artifacts/screenshots/01-hangar-desktop.png'});
+await page.evaluate(()=>{window.iron.game.fireCooldown=100});
+await page.locator('[data-action="deploy"]').click();await page.waitForFunction(()=>window.iron.stats().time>.2);
+assert(await page.evaluate(()=>window.iron.game.fireCooldown<1),'replay must reset previous fire cooldown');
+await page.evaluate(()=>{window.iron.game.god=true;window.__errors=[];window.addEventListener('error',e=>window.__errors.push(e.message))});
+await page.screenshot({path:'artifacts/screenshots/02-deployment.png'});
+const start=await page.evaluate(()=>window.iron.stats());await page.keyboard.down('KeyD');await page.waitForTimeout(500);await page.keyboard.up('KeyD');const moved=await page.evaluate(()=>window.iron.stats());assert(moved.x>start.x+20,'WASD movement');
+await page.evaluate(()=>window.iron.spawn(100));await page.waitForTimeout(2500);
+await page.screenshot({path:'artifacts/screenshots/03-swarm-100.png'});
+const fighting=await page.evaluate(()=>window.iron.stats());assert(fighting.kills>0,'automatic fire kills enemies');
+await page.evaluate(()=>{const g=window.iron.game;g.xp=g.xpNeed;g.updateGems(0)});await page.locator('[data-action="upgrade"]').first().waitFor();await page.screenshot({path:'artifacts/screenshots/04-level-up.png'});const before=await page.evaluate(()=>window.iron.stats().time);await page.waitForTimeout(400);assert.equal(await page.evaluate(()=>window.iron.stats().time),before,'level-up pauses simulation');await page.locator('[data-action="upgrade"]').first().click();
+await page.evaluate(()=>{const g=window.iron.game;g.xpNeed=1e8;g.hp=1e6;window.iron.weapon('gatling');window.iron.spawn(400)});await page.waitForTimeout(1800);await page.screenshot({path:'artifacts/screenshots/05-gatling-500.png'});
+const metrics=[];for(let i=0;i<8;i++){await page.waitForTimeout(400);metrics.push(await page.evaluate(()=>window.iron.stats()))}
+await page.evaluate(()=>window.iron.weapon('flame'));await page.waitForTimeout(700);await page.screenshot({path:'artifacts/screenshots/06-flamethrower.png'});
+await page.evaluate(()=>{const g=window.iron.game;g.grenadeCooldown=0;g.grenade();g.skill()});await page.waitForTimeout(1150);await page.screenshot({path:'artifacts/screenshots/07-explosions.png'});
+await page.evaluate(()=>window.iron.drop('vehicle',0));await page.waitForTimeout(2200);await page.locator('[data-action="mount"]').click();assert(await page.evaluate(()=>window.iron.stats().vehicle),'tank boarding');await page.waitForTimeout(1000);await page.screenshot({path:'artifacts/screenshots/08-tank.png'});
+await page.evaluate(()=>window.iron.boss());await page.waitForTimeout(600);await page.screenshot({path:'artifacts/screenshots/09-boss.png'});await page.evaluate(()=>{const g=window.iron.game;g.boss.hp=g.boss.maxHp*.25});await page.waitForTimeout(500);assert.equal(await page.evaluate(()=>window.iron.stats().boss.phase),3,'boss phase transition');
+await page.evaluate(()=>{const g=window.iron.game;g.damageEnemy(g.boss,100000,'explosion',0,0)});await page.locator('[data-action="home"]').waitFor({timeout:10000});await page.screenshot({path:'artifacts/screenshots/10-victory.png'});const profile=await page.evaluate(()=>window.iron.profile());assert(profile.wins===1&&profile.unlocked===1,'victory settles and unlocks next stage');
+await page.locator('[data-action="home"]').click();await page.locator('[data-action="armory"]').first().click();await page.screenshot({path:'artifacts/screenshots/11-arsenal.png'});await page.locator('[data-action="buy-weapon"][data-id="shotgun"]').click();await page.waitForFunction(()=>window.iron.profile().weapon==='shotgun');const purchased=await page.evaluate(()=>window.iron.profile());await page.reload();await page.waitForFunction(()=>window.iron?.game?.uiReady);assert.equal(await page.evaluate(()=>window.iron.profile().credits),purchased.credits,'IndexedDB reload preserves purchase');assert.equal(await page.evaluate(()=>window.iron.profile().weapon),'shotgun');
+for(const [width,height] of [[360,800],[390,844],[412,915],[430,932]]){await page.setViewportSize({width,height});await page.waitForTimeout(150);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width,'no horizontal overflow');const rect=await page.locator('[data-action="deploy"]').boundingBox();assert(rect.y+rect.height<height,'deploy visible');await page.screenshot({path:`artifacts/screenshots/mobile-${width}.png`})}
+await page.setViewportSize({width:390,height:844});await page.locator('[data-action="deploy"]').click();await page.evaluate(()=>{window.iron.game.god=true;window.iron.spawn(100);window.iron.game.xpNeed=1e8});await page.waitForTimeout(1500);await page.screenshot({path:'artifacts/screenshots/12-mobile-battle.png'});
+await page.locator('[data-action="pause"]').click();const ptime=await page.evaluate(()=>window.iron.stats().time);await page.waitForTimeout(400);assert.equal(await page.evaluate(()=>window.iron.stats().time),ptime);await page.locator('[data-action="abandon"]').click();await page.locator('[data-action="home"]').waitFor();await page.screenshot({path:'artifacts/screenshots/13-defeat.png'});
+await page.goto(base+'/ASSET_PREVIEW.html');await page.waitForFunction(()=>document.querySelectorAll('.asset-card').length>40);await page.screenshot({path:'artifacts/screenshots/14-asset-foundry.png',fullPage:true});assert.deepEqual(errors,[],'no browser runtime errors');
+await fs.writeFile('artifacts/browser-results.json',JSON.stringify({date:new Date().toISOString(),engine:await browser.version(),platform:process.platform,arch:process.arch,tests:['movement','auto fire','100 enemies','level-up pause','gatling','500 enemy scenario','flame','explosion','tank boarding','boss phases','victory rewards','shop purchase','IndexedDB persistence','360/390/412/430 layouts','pause','defeat settlement','asset preview'],metrics,errors},null,2));
+console.log(JSON.stringify({passed:true,errors,frames:metrics.map(m=>({fps:m.fps,enemies:m.enemies}))},null,2));await browser.close();
